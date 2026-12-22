@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Block Racer - Offline</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#78c9f5;font-family:system-ui,Arial;color:#fff;touch-action:none}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;inset:12px 12px auto;display:flex;justify-content:space-between;gap:8px;pointer-events:none;text-shadow:0 2px 4px #123;font-weight:800}
+.pill{background:#102b49bb;border:2px solid #ffffff55;border-radius:14px;padding:7px 11px;font-size:13px}
+#msg{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);background:#102b49e8;border:3px solid #fff;border-radius:20px;padding:20px;text-align:center;width:min(88vw,360px);box-shadow:0 8px 30px #1238}
+#msg h1{margin:0 0 6px;font-size:27px}#msg p{margin:6px 0 14px;font-size:14px;line-height:1.4}
+button{border:0;border-radius:14px;background:#ffca28;color:#322400;font-weight:900;padding:12px 20px;font-size:16px}
+#controls{position:fixed;bottom:18px;left:0;right:0;display:flex;justify-content:space-between;padding:0 20px;pointer-events:none}
+.pad{display:flex;gap:12px}.ctrl{pointer-events:auto;width:68px;height:68px;border-radius:18px;background:#123b60bb;border:2px solid #ffffff99;color:white;font-size:27px;font-weight:900;box-shadow:0 4px 0 #071b30}
+#gas{width:78px;background:#e65c35dd;font-size:15px}#hint{position:fixed;bottom:98px;left:0;right:0;text-align:center;font-size:11px;text-shadow:0 2px 3px #123;pointer-events:none}
+</style></head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><div class="pill" id="lap">PUTARAN 1/3</div><div class="pill" id="pos">POSISI 4/4</div><div class="pill" id="time">00:00</div></div>
+<div id="msg"><h1>🏁 BLOCK RACER</h1><p>Balapan blok 3D! Kalahkan 3 bot dan jadilah juara.<br>Geser kiri/kanan untuk menghindar, tahan GAS untuk melaju.</p><button id="start">MULAI BALAPAN</button></div>
+<div id="hint">KIRI / KANAN untuk belok • TAHAN GAS untuk mempercepat</div>
+<div id="controls"><div class="pad"><button class="ctrl" id="left">◀</button><button class="ctrl" id="right">▶</button></div><button class="ctrl" id="gas">GAS ▲</button></div>
+<script>
+(()=> {
+const c=document.getElementById('game'),ctx=c.getContext('2d');let W,H,dpr;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*dpr;c.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}addEventListener('resize',resize);resize();
+let running=false,finished=false,playerX=0,speed=0,dist=0,lap=1,elapsed=0,last=0,steer=0,gas=false;
+const bots=[{x:-.58,d:80,v:.78,color:'#ff4d4d',name:'BOT MERAH'},{x:.05,d:35,v:.73,color:'#ffd43b',name:'BOT KUNING'},{x:.62,d:120,v:.82,color:'#a66bff',name:'BOT UNGU'}];
+let traffic=0;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function rounded(x,y,w,h,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+function blockCar(x,y,s,col,me=false){
+ const w=s*.72,h=s*.95;ctx.save();ctx.translate(x,y);
+ // shadow
+ ctx.fillStyle='#10223866';ctx.beginPath();ctx.ellipse(0,h*.42,w*.7,h*.18,0,0,Math.PI*2);ctx.fill();
+ // wheels
+ rounded(-w*.58,-h*.05,w*.22,h*.48,4,'#17212b');rounded(w*.36,-h*.05,w*.22,h*.48,4,'#17212b');
+ // body and cabin
+ rounded(-w/2,-h*.25,w,h*.7,7,col);rounded(-w*.34,-h*.68,w*.68,h*.48,6,'#d7f4ff');
+ rounded(-w*.25,-h*.62,w*.5,h*.31,3,'#4b90b8');
+ rounded(-w*.42,h*.24,w*.22,h*.13,3,'#fff2a6');rounded(w*.2,h*.24,w*.22,h*.13,3,'#fff2a6');
+ // block driver head
+ rounded(-w*.17,-h*.96,w*.34,h*.32,4,me?'#ffcf9b':'#f3c38b');
+ rounded(-w*.2,-h*1.02,w*.4,h*.12,3,me?'#2c3e50':'#303744');
+ ctx.restore();
+}
+function sky(){let g=ctx.createLinearGradient(0,0,0,H*.65);g.addColorStop(0,'#58b8f0');g.addColorStop(1,'#d7f4ff');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // block clouds
+ for(let i=0;i<5;i++){let x=((i*197+dist*.08)%(W+180))-90,y=H*.10+(i%3)*H*.08;ctx.fillStyle='#fff';ctx.fillRect(x,y,65,19);ctx.fillRect(x+15,y-12,32,30)}
+ // blocky hills
+ ctx.fillStyle='#63bd70';ctx.fillRect(0,H*.48,W,H*.17);
+ for(let i=0;i<14;i++){let x=((i*103-dist*.18)%(W+100))-50;ctx.fillStyle=i%2?'#3c9c60':'#4aaa64';ctx.fillRect(x,H*.39,65,H*.26)}
+}
+function road(){
+ let horizon=H*.42, bottom=H*1.04, center=W/2+Math.sin(dist*.0008)*W*.06;
+ // road trapezoid
+ ctx.fillStyle='#555d68';ctx.beginPath();ctx.moveTo(center-W*.09,horizon);ctx.lineTo(center+W*.09,horizon);ctx.lineTo(W*1.08,bottom);ctx.lineTo(-W*.08,bottom);ctx.closePath();ctx.fill();
+ // shoulders and dashed lanes projected
+ for(let side of [-1,1]){ctx.strokeStyle='#f8f3dc';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(center+side*W*.087,horizon);ctx.lineTo(center+side*W*.55,bottom);ctx.stroke()}
+ for(let lane of [-1/3,1/3]){ctx.strokeStyle='#f6e9b5';ctx.lineWidth=2;for(let i=0;i<12;i++){let z=((i/12+((dist*.0018)%1))%1);let y=horizon+(bottom-horizon)*z*z;let x=center+lane*(W*.09+(W*.46-W*.09)*z*z);let len=3+z*35;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y+len);ctx.stroke()}}
+ // roadside blocks
+ for(let i=0;i<16;i++){let z=((i/16+((dist*.0013)%1))%1),y=horizon+(bottom-horizon)*z*z,x=center+(W*.1+(W*.48-W*.1)*z*z);let sz=5+z*28;
+ ctx.fillStyle=i%2?'#e7f0f5':'#f7c843';ctx.fillRect(center-x+center-sz/2,y-sz,sz,sz);ctx.fillRect(x-sz/2,y-sz,sz,sz)}
+ return {horizon,bottom,center};
+}
+function render(){
+ sky();let r=road();
+ // distant start/finish banner
+ if(Math.floor(dist/900)%2===0){ctx.fillStyle='#203c55';ctx.fillRect(W*.28,H*.37,W*.44,7);ctx.fillStyle='#fff';ctx.font='bold 12px system-ui';ctx.textAlign='center';ctx.fillText('BLOCK CIRCUIT',W/2,H*.355)}
+ // bots, farther cars higher
+ bots.forEach(b=>{let z=clamp(1-b.d/260,0,1),y=r.horizon+(r.bottom-r.horizon)*(.25+z*.72),x=r.center+b.x*(W*.08+W*.45*z);blockCar(x,y,18+z*44,b.color)});
+ let px=r.center+playerX*W*.34;blockCar(px,H*.82,Math.min(W*.18,76),'#24c9a2',true);
+ // speed streak / dashboard
+ ctx.fillStyle='#102b49aa';ctx.fillRect(10,H-116,112,43);ctx.fillStyle='white';ctx.font='bold 13px system-ui';ctx.textAlign='left';ctx.fillText('KECEPATAN',20,H-98);ctx.font='bold 21px system-ui';ctx.fillText(Math.round(speed*210)+' km/j',20,H-77);
+}
+function update(dt){if(!running)return;elapsed+=dt;speed+=(gas?1.2:-.45)*dt;speed=clamp(speed,0.25,1.25);dist+=speed*dt*115;
+ playerX=clamp(playerX+steer*dt*1.8,-.9,.9);
+ bots.forEach(b=>{b.d-=speed*dt*95*b.v; if(b.d< -35){b.d=260+Math.random()*100;b.x=([-0.65,0,.65][Math.floor(Math.random()*3)])} b.x=clamp(b.x+Math.sin((dist+b.d)*.004)*dt*.09,-.78,.78)});
+ if(dist>=2700){lap=3;running=false;finished=true;document.getElementById('msg').style.display='block';document.querySelector('#msg h1').textContent='🏆 BALAPAN SELESAI!';document.querySelector('#msg p').textContent='Kamu menyelesaikan 3 putaran! Tekan main lagi untuk mencoba mencetak waktu terbaik.';document.getElementById('start').textContent='BALAP LAGI'}
+ else lap=Math.floor(dist/900)+1;
+ document.getElementById('lap').textContent='PUTARAN '+lap+'/3';
+ let rank=1+bots.filter(b=>b.d<0).length;document.getElementById('pos').textContent='POSISI '+clamp(rank,1,4)+'/4';
+ let m=Math.floor(elapsed/60),s=Math.floor(elapsed%60);document.getElementById('time').textContent=String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
+}
+function frame(t){let dt=Math.min((t-last)/1000||0,.04);last=t;update(dt);render();requestAnimationFrame(frame)}requestAnimationFrame(frame);
+function start(){running=true;finished=false;dist=0;elapsed=0;lap=1;playerX=0;speed=.55;bots[0].d=80;bots[1].d=35;bots[2].d=120;document.getElementById('msg').style.display='none'}
+document.getElementById('start').onclick=start;
+function hold(id,down,up){let el=document.getElementById(id);el.addEventListener('pointerdown',e=>{e.preventDefault();down();el.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>el.addEventListener(ev,e=>{e.preventDefault();up()}))}
+hold('left',()=>steer=-1,()=>{if(steer<0)steer=0});hold('right',()=>steer=1,()=>{if(steer>0)steer=0});hold('gas',()=>gas=true,()=>gas=false);
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='a')steer=-1;if(e.key==='ArrowRight'||e.key==='d')steer=1;if(e.key==='ArrowUp'||e.key===' ')gas=true});
+addEventListener('keyup',e=>{if(['ArrowLeft','ArrowRight','a','d'].includes(e.key))steer=0;if(e.key==='ArrowUp'||e.key===' ')gas=false});
+})();
+</script></body></html>
